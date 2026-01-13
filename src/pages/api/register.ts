@@ -133,6 +133,8 @@ const handler: NextApiHandler = async (req, res) => {
       getListChoices(),
     ]);
 
+    console.log("Registering with lists:", listChoices);
+
     const commands = [
       new SlashCommandBuilder()
         .setName("ticket")
@@ -191,10 +193,33 @@ const handler: NextApiHandler = async (req, res) => {
         ),
     ].map((cmd) => cmd.toJSON());
 
-    await rest.put(Routes.applicationCommands(process.env.DISCORD_CLIENT_ID!), {
-      body: commands,
-    });
-    res.status(200).json({ ok: true });
+    // Check if guild ID is provided for instant guild command registration
+    const guildId = req.query.guild_id as string | undefined;
+
+    if (guildId) {
+      // Guild commands update INSTANTLY
+      await rest.put(
+        Routes.applicationGuildCommands(process.env.DISCORD_CLIENT_ID!, guildId),
+        { body: commands }
+      );
+      res.status(200).json({
+        ok: true,
+        type: "guild",
+        guild_id: guildId,
+        lists_registered: listChoices,
+      });
+    } else {
+      // Global commands can take up to 1 hour to propagate
+      await rest.put(Routes.applicationCommands(process.env.DISCORD_CLIENT_ID!), {
+        body: commands,
+      });
+      res.status(200).json({
+        ok: true,
+        type: "global",
+        note: "Global commands may take up to 1 hour to propagate. Use ?guild_id=YOUR_GUILD_ID for instant updates.",
+        lists_registered: listChoices,
+      });
+    }
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Failed to register commands" });
