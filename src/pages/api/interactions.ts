@@ -7,6 +7,7 @@ export const config = { api: { bodyParser: false } };
 
 const CLICKUP_BASE = "https://api.clickup.com/api/v2";
 const FOLDER_ID = process.env.CLICKUP_FOLDER_ID!;
+const TEAM_ID = process.env.CLICKUP_TEAM_ID!;
 
 async function getMostRecentList() {
   const res = await fetch(`${CLICKUP_BASE}/folder/${FOLDER_ID}/list`, {
@@ -71,6 +72,63 @@ async function getMemberById(memberId: string) {
   }
 }
 
+// Extract task ID from URL or return as-is if already an ID
+function extractTaskIdFromInput(input: string): string {
+  // Check if it's a ClickUp URL
+  // Formats: https://app.clickup.com/t/abc123 or https://app.clickup.com/t/12345678/abc123 or https://app.clickup.com/t/12345678/DEV-123
+  const urlMatch = input.match(/clickup\.com\/t\/(?:\d+\/)?([a-zA-Z0-9-]+)/);
+  if (urlMatch) {
+    return urlMatch[1];
+  }
+  // Otherwise, assume it's already a task ID (trim any whitespace)
+  return input.trim();
+}
+
+// Check if the ID looks like a custom task ID (e.g., DEV-12063, PROJ-123)
+function isCustomTaskId(taskId: string): boolean {
+  // Custom task IDs typically have a prefix with letters followed by a hyphen and numbers
+  return /^[A-Z]+-\d+$/i.test(taskId);
+}
+
+// Resolve a task ID (custom or internal) to the internal task ID
+async function resolveTaskId(input: string): Promise<string> {
+  const taskId = extractTaskIdFromInput(input);
+  
+  // If it doesn't look like a custom ID, return as-is
+  if (!isCustomTaskId(taskId)) {
+    return taskId;
+  }
+  
+  // It's a custom ID, we need to fetch the task to get the internal ID
+  console.log(`Resolving custom task ID: ${taskId}`);
+  
+  try {
+    const res = await fetch(
+      `${CLICKUP_BASE}/task/${taskId}?custom_task_ids=true&team_id=${TEAM_ID}`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: process.env.CLICKUP_TOKEN!,
+          "Content-Type": "application/json",
+        },
+      }
+    );
+
+    if (!res.ok) {
+      console.error(`Failed to resolve custom task ID ${taskId}: ${res.status}`);
+      // Return original ID and let ClickUp handle the error
+      return taskId;
+    }
+
+    const task = await res.json();
+    console.log(`Resolved ${taskId} to internal ID: ${task.id}`);
+    return task.id;
+  } catch (error) {
+    console.error(`Error resolving custom task ID ${taskId}:`, error);
+    return taskId;
+  }
+}
+
 async function createClickUpTask(
   listId: string,
   {
@@ -80,6 +138,7 @@ async function createClickUpTask(
     priority,
     assigneeId,
     createdBy,
+    parent,
   }: {
     name: string;
     description: string;
@@ -87,6 +146,7 @@ async function createClickUpTask(
     priority: number;
     assigneeId?: string;
     createdBy?: string;
+    parent?: string;
   }
 ) {
   // Build task description with created by info
@@ -107,6 +167,11 @@ async function createClickUpTask(
   // Add assignees if specified and not "unassigned"
   if (assigneeId && assigneeId !== "unassigned") {
     taskData.assignees = [parseInt(assigneeId)];
+  }
+
+  // Add parent task if specified
+  if (parent) {
+    taskData.parent = parent;
   }
 
   const res = await fetch(`${CLICKUP_BASE}/list/${listId}/task`, {
@@ -188,6 +253,7 @@ export default async function handler(
     const assigneeId = opts.assignee; // Optional assignee
     const selectedListId = opts.list; // Optional list selection
     const createdById = opts.created_by; // Optional created by selection
+    const parentInput = opts.parent; // Optional parent task ID or URL
     const priorityMap = { Low: 4, Normal: 3, High: 2, Urgent: 1 };
     const priorityNum =
       priorityMap[priorityStr as keyof typeof priorityMap] ?? 3;
@@ -230,6 +296,12 @@ export default async function handler(
         console.log("Using most recent list (fallback):", listId);
       }
 
+      // Resolve parent task ID if provided (handles custom IDs like DEV-123)
+      const parentTaskId = parentInput ? await resolveTaskId(parentInput) : undefined;
+      if (parentTaskId) {
+        console.log("Using parent task:", parentTaskId);
+      }
+
       const task = await createClickUpTask(listId, {
         name: title,
         description: desc,
@@ -237,6 +309,7 @@ export default async function handler(
         priority: priorityNum,
         assigneeId,
         createdBy,
+        parent: parentTaskId,
       });
 
       // 4) Respond to Discord
@@ -248,6 +321,9 @@ export default async function handler(
         responseContent += `\n📋 Created in selected list: ${selectedListId}`;
       } else {
         responseContent += `\n📋 Created in default list (most recent)`;
+      }
+      if (parentTaskId) {
+        responseContent += `\n🔗 Subtask of: ${parentTaskId}`;
       }
       //  Add playful line saying 3mor at your service
       responseContent += `\n😏 3mor at your service`;

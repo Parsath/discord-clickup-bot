@@ -190,6 +190,14 @@ const handler: NextApiHandler = async (req, res) => {
             .setDescription("Who is this ticket created by/for")
             .setRequired(false)
             .addChoices(...assigneeChoices)
+        )
+        .addStringOption((o: any) =>
+          o
+            .setName("parent")
+            .setDescription(
+              "Parent task ID or URL (e.g., abc123 or https://app.clickup.com/t/abc123)"
+            )
+            .setRequired(false)
         ),
     ].map((cmd) => cmd.toJSON());
 
@@ -199,7 +207,10 @@ const handler: NextApiHandler = async (req, res) => {
     if (guildId) {
       // Guild commands update INSTANTLY
       await rest.put(
-        Routes.applicationGuildCommands(process.env.DISCORD_CLIENT_ID!, guildId),
+        Routes.applicationGuildCommands(
+          process.env.DISCORD_CLIENT_ID!,
+          guildId
+        ),
         { body: commands }
       );
       res.status(200).json({
@@ -210,9 +221,12 @@ const handler: NextApiHandler = async (req, res) => {
       });
     } else {
       // Global commands can take up to 1 hour to propagate
-      await rest.put(Routes.applicationCommands(process.env.DISCORD_CLIENT_ID!), {
-        body: commands,
-      });
+      await rest.put(
+        Routes.applicationCommands(process.env.DISCORD_CLIENT_ID!),
+        {
+          body: commands,
+        }
+      );
       res.status(200).json({
         ok: true,
         type: "global",
